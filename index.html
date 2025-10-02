@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FYPage.ai - Platform Analisis Konten Berbasis AI</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Font Awesome untuk ikon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    
+    <!-- Firebase SDK (Hanya untuk keperluan autentikasi dan fungsionalitas) -->
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        
+        // --- GLOBAL SETUP ---
+        // Variabel global yang disuntikkan oleh Canvas Environment (WAJIB ADA)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        if (Object.keys(firebaseConfig).length > 0) {
+            window.firebaseApp = initializeApp(firebaseConfig);
+            window.firebaseAuth = getAuth(window.firebaseApp);
+
+            // --- FUNGSI OTENTIKASI ---
+            window.authenticateUser = async (isDemo = false) => {
+                const auth = window.firebaseAuth;
+                try {
+                    let userCredential;
+                    if (initialAuthToken) {
+                        // Menggunakan custom token yang disediakan platform (Mode Aman)
+                        userCredential = await signInWithCustomToken(auth, initialAuthToken);
+                        console.log("Firebase Auth: Signed in with custom token.");
+                    } else {
+                        // Fallback ke anonymous sign-in jika tidak ada token
+                        userCredential = await signInAnonymously(auth);
+                        console.warn("Firebase Auth: Signed in anonymously (No custom token found).");
+                    }
+
+                    const userId = userCredential.user.uid;
+                    window.currentUserId = userId; // Simpan userId global
+                    console.log("User ID:", userId);
+
+                    // Panggil fungsi untuk merender tampilan aplikasi
+                    window.renderAppView(true);
+                } catch (error) {
+                    console.error("Firebase Auth Error:", error);
+                    window.renderAppView(false);
+                    window.showCustomMessage("Gagal otentikasi. Coba muat ulang.", 'error');
+                }
+            };
+
+            // Listener perubahan status auth (penting untuk pertama kali load)
+            onAuthStateChanged(window.firebaseAuth, (user) => {
+                if (user) {
+                    window.currentUserId = user.uid;
+                    // Langsung tampilkan app view jika sudah terautentikasi
+                    window.renderAppView(true);
+                } else {
+                    // Tampilkan hero page jika belum terautentikasi
+                    window.renderAppView(false);
+                }
+            });
+
+            // Otentikasi saat load pertama (bisa dipanggil juga dari tombol Login/Demo)
+            window.authenticateUser(); 
+        } else {
+            console.error("Firebase configuration is missing.");
+            window.renderAppView(false);
+            window.showCustomMessage("Konfigurasi Firebase tidak ditemukan.", 'error');
+        }
+    </script>
+
+    <style>
+        /* BASE & TYPOGRAPHY */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d0c1d;
+            color: #e0e0e0;
+            overflow-x: hidden;
+            background-image: radial-gradient(circle at 50% 10%, #1f0c43 0%, #0d0c1d 60%);
+        }
+        
+        /* GENERAL CARDS & EFFECTS */
+        .card-bg {
+            background-color: #171630;
+            border: 1px solid #2d2c4b;
+            border-radius: 1rem;
+            box-shadow: 0 8px 15px rgba(0, 0, 0, 0.2);
+            transition: all 0.3s ease;
+        }
+
+        /* GLOW BORDER for Premium Look (Updated) */
+        .glow-border {
+            border-radius: 1rem;
+            position: relative;
+            background: #171630;
+            padding: 2px;
+        }
+        .glow-inner { 
+            position: relative;
+            z-index: 2;
+            background-color: #171630;
+            border-radius: 1rem;
+            height: 100%;
+            padding: 2rem;
+        }
+        .glow-border::before {
+            content: '';
+            position: absolute;
+            top: -2px; left: -2px; right: -2px; bottom: -2px;
+            border-radius: 1.1rem;
+            background: linear-gradient(45deg, #8a2be2, #4b14a2, #f5a623, #8a2be2);
+            background-size: 400% 400%;
+            animation: glowing-border 6s ease-in-out infinite;
+            z-index: 1;
+            filter: blur(8px);
+        }
+        @keyframes glowing-border {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        /* CTA BUTTON */
+        .cta-button {
+            background: linear-gradient(90deg, #8a2be2, #4b14a2);
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(138, 43, 226, 0.4);
+        }
+        .cta-button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px #8a2be2;
+        }
+
+        /* MODAL */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 12, 29, 0.95);
+            display: grid;
+            place-items: center;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+            pointer-events: none;
+            z-index: 100;
+        }
+        .modal-backdrop.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .modal {
+            transform: scale(0.9);
+            transition: transform 0.3s ease;
+            max-width: 500px;
+            text-align: center;
+        }
+        .modal-backdrop.active .modal {
+            transform: scale(1);
+        }
+
+        /* MOBILE MENU */
+        .mobile-menu {
+            transition: transform 0.3s ease-in-out;
+            transform: translateX(-100%);
+        }
+        .mobile-menu.active {
+            transform: translateX(0);
+        }
+
+        /* NEW PRICING TOGGLE STYLES */
+        .pricing-toggle-container {
+            position: relative;
+            padding: 4px;
+            border-radius: 9999px;
+            background-color: #171630;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.3);
+            border: 1px solid #2d2c4b;
+        }
+        .pricing-toggle-indicator {
+            position: absolute;
+            top: 4px;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            border-radius: 9999px;
+            z-index: 1;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+            background: linear-gradient(90deg, #8a2be2, #4b14a2);
+        }
+        .pricing-option {
+            position: relative;
+            z-index: 2;
+            transition: color 0.3s ease;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        /* CHAT UI STYLES */
+        .chat-container {
+            height: calc(100vh - 80px); /* Kurangi tinggi header */
+            max-width: 800px;
+        }
+        .chat-box {
+            height: calc(100% - 100px); /* Kurangi tinggi input */
+            overflow-y: auto;
+        }
+        .message-bubble {
+            max-width: 80%;
+            padding: 10px 15px;
+            border-radius: 1rem;
+            margin-bottom: 12px;
+        }
+        .user-message {
+            background-color: #4b14a2;
+            align-self: flex-end;
+        }
+        .ai-message {
+            background-color: #171630;
+            align-self: flex-start;
+            border: 1px solid #2d2c4b;
+        }
+    </style>
+</head>
+<body class="bg-dark text-light" onload="initPricingToggle()">
+
+    <!-- Header Section -->
+    <header class="py-6 px-4 md:px-8 lg:px-16 flex justify-between items-center sticky top-0 z-50 bg-[#0d0c1d]/95 backdrop-blur-sm">
+        <div class="text-2xl font-extrabold text-white">
+            <span class="text-purple-400">FYPage</span>.ai
+        </div>
+        <!-- Nav & CTA -->
+        <nav id="header-nav" class="flex space-x-8 items-center">
+            <!-- Tautan navigasi hanya tampil di Hero Page -->
+            <div id="hero-nav-links" class="hidden md:flex space-x-8">
+                <a href="#solusi" class="hover:text-purple-400 transition-colors duration-300 font-medium">Solusi</a>
+                <a href="#harga" class="hover:text-purple-400 transition-colors duration-300 font-medium">Harga</a>
+                <a href="#tentang" class="hover:text-purple-400 transition-colors duration-300 font-medium">Tentang</a>
+            </div>
+            
+            <button id="auth-button" class="cta-button text-white font-semibold py-2 px-6 rounded-full" aria-label="Login">
+                Login / Demo
+            </button>
+            <span id="user-info" class="hidden text-sm text-gray-400 md:block"></span>
+        </nav>
+        
+        <!-- Mobile Nav Toggle -->
+        <button id="menu-toggle" class="md:hidden text-white text-2xl p-2 rounded-lg hover:bg-gray-800 transition-colors" aria-label="Buka menu">
+            <i class="fas fa-bars"></i>
+        </button>
+    </header>
+
+    <!-- Mobile Menu (Hidden by default) -->
+    <div id="mobile-menu" class="mobile-menu md:hidden fixed inset-0 flex flex-col items-center justify-center space-y-8 z-50 bg-[#0d0c1d]">
+        <button id="close-menu" class="absolute top-6 right-6 text-white text-2xl p-2 rounded-lg hover:bg-gray-800 transition-colors" aria-label="Tutup menu">
+            <i class="fas fa-times"></i>
+        </button>
+        <a href="#solusi" class="text-3xl font-bold text-white hover:text-purple-400" onclick="closeMobileMenu()">Solusi</a>
+        <a href="#harga" class="text-3xl font-bold text-white hover:text-purple-400" onclick="closeMobileMenu()">Harga</a>
+        <a href="#tentang" class="text-3xl font-bold text-white hover:text-purple-400" onclick="closeMobileMenu()">Tentang</a>
+        <a href="#" id="mobile-cta-login" class="cta-button text-white font-semibold py-3 px-10 rounded-full mt-4" aria-label="Login/Daftar">
+            Login / Daftar
+        </a>
+    </div>
+
+    <main class="container mx-auto px-4 md:px-8 lg:px-16 py-12">
+        <!-- Tampilan Chat/Aplikasi (Default: Hidden) -->
+        <section id="app-view" class="hidden flex flex-col items-center chat-container mx-auto">
+            <h2 class="text-3xl font-extrabold text-white mb-6">FYPage AI Chatbot</h2>
+            <div id="chat-box" class="chat-box w-full flex flex-col space-y-3 p-4 rounded-xl card-bg">
+                <div class="ai-message message-bubble self-start text-gray-300">
+                    Selamat datang, <span id="chat-user-id" class="font-bold text-purple-300"></span>! Saya AI spesialis konten FYPage. Tanyakan apa saja tentang strategi, ide viral, atau *hashtag* untuk konten elo.
+                </div>
+            </div>
+            <div class="w-full mt-4 flex gap-4">
+                <input type="text" id="chat-input" placeholder="Tanyakan tren hari ini atau ide konten..." class="w-full p-4 rounded-xl bg-gray-900 border border-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500 text-white text-base">
+                <button id="chat-send-btn" class="cta-button text-white font-bold py-3 px-6 rounded-full flex items-center justify-center transition-all duration-300 w-24">
+                    <i class="fas fa-paper-plane"></i>
+                </button>
+            </div>
+        </section>
+
+        <!-- Tampilan Homepage/Hero (Default: Visible) -->
+        <div id="hero-view">
+            <!-- Hero Section -->
+            <section id="hero" class="text-center md:text-left pt-12 pb-20 flex flex-col md:flex-row items-center gap-12">
+                <div class="w-full md:w-1/2">
+                    <span class="inline-block px-4 py-1 rounded-full bg-purple-900/50 text-purple-300 text-sm font-bold mb-4 border border-purple-700/50">Terbaru: Modul Tren AI</span>
+                    <h1 class="text-4xl sm:text-5xl md:text-6xl font-extrabold text-white leading-tight">
+                        Tingkatkan <span class="text-purple-400">engagement</span> kontenmu <span class="bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-pink-500">dengan AI</span>.
+                    </h1>
+                    <p class="text-md md:text-xl text-gray-400 mt-6 max-w-2xl mx-auto md:mx-0">
+                        FYPage.ai adalah platform inovatif yang menggunakan AI untuk menganalisis tren, audiens, dan kompetitor, membantu content creator menghasilkan konten yang <span class="font-bold">viral</span>.
+                    </p>
+                    <div class="mt-10 flex justify-center md:justify-start space-x-4">
+                        <button id="hero-cta-login-btn" class="cta-button text-white font-semibold py-3 px-8 rounded-full" aria-label="Mulai Sekarang">
+                            Mulai Sekarang (Login/Demo)
+                        </button>
+                        <a href="#" class="text-purple-400 border border-purple-400 font-semibold py-3 px-8 rounded-full hover:bg-purple-600/20 transition-colors duration-300" aria-label="Lihat Demo">
+                            Lihat Demo
+                        </a>
+                    </div>
+                </div>
+                <!-- Analytics Card - Enhanced Look -->
+                <aside class="w-full md:w-1/2 card-bg p-6 rounded-2xl relative border-t-2 border-purple-500/50">
+                    <div class="flex justify-between items-center mb-4 border-b border-gray-700/50 pb-3">
+                        <div>
+                            <div class="text-sm text-gray-400 flex items-center gap-2">
+                                <i class="fas fa-chart-line text-purple-400"></i> Jangkauan Bulanan
+                            </div>
+                            <div class="text-3xl font-bold text-white mt-1">
+                                35.6K <span class="text-green-500 text-base font-semibold ml-2 inline-block bg-green-900/30 px-2 rounded-full">+4.2%</span>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-sm font-semibold text-purple-400">Growth Score</div>
+                            <div class="text-4xl font-extrabold text-white">8.5</div>
+                        </div>
+                    </div>
+                    
+                    <div class="h-40 w-full bg-[#0d0c1d] rounded-lg p-2 flex items-center justify-center border border-gray-700">
+                        <!-- Responsive SVG graph -->
+                        <svg viewBox="0 0 200 60" width="100%" height="100%" preserveAspectRatio="none">
+                            <defs>
+                                <linearGradient id="g1" x1="0" x2="0" y1="0" y2="1">
+                                    <stop offset="0" stop-color="#8a2be2" stop-opacity="0.9"/>
+                                    <stop offset="1" stop-color="#0d0c1d" stop-opacity="0.2"/>
+                                </linearGradient>
+                                <filter id="glow">
+                                    <feGaussianBlur stdDeviation="1" result="coloredBlur"/>
+                                    <feMerge>
+                                        <feMergeNode in="coloredBlur"/>
+                                        <feMergeNode in="coloredBlur"/>
+                                        <feMergeNode in="SourceGraphic"/>
+                                    </feMerge>
+                                </filter>
+                            </defs>
+                            <path d="M0 40 L20 36 L40 30 L60 26 L80 20 L100 14 L120 18 L140 12 L160 16 L180 10 L200 14" fill="none" stroke="#8a2be2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="filter:url(#glow);"/>
+                            <path d="M0 40 L20 36 L40 30 L60 26 L80 20 L100 14 L120 18 L140 12 L160 16 L180 10 L200 14 L200 60 L0 60 Z" fill="url(#g1)" opacity="0.9"/>
+                        </svg>
+                    </div>
+                    <div class="flex justify-between items-center mt-3">
+                        <div class="flex items-center space-x-2 text-gray-400 text-sm">
+                            <span class="w-3 h-3 bg-purple-400 rounded-full block"></span>
+                            <span>Prediksi Viral (Tingkat Keberhasilan 92%)</span>
+                        </div>
+                        <div class="text-sm text-gray-400 font-semibold">Diperbarui: Real-Time</div>
+                    </div>
+                </aside>
+            </section>
+        
+            <!-- Solutions/Features Section -->
+            <section id="solusi" class="py-16">
+                <h2 class="text-3xl md:text-4xl font-extrabold text-center mb-12 text-white">Solusi yang Kami Tawarkan</h2>
+                <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <!-- Card 1: Analisis Konten Berbasis AI -->
+                    <div class="card-bg p-8 rounded-xl hover:shadow-purple-900/50 hover:border-purple-500/50">
+                        <div class="mb-4 text-purple-400">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10" fill="currentColor" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8zm-1.001-14h2.001v6h-2zm0 8h2v2h-2z"/></svg>
+                        </div>
+                        <h3 class="text-2xl font-semibold mb-2 reinstall-app-tip text-white">Analisis Konten Berbasis AI</h3>
+                        <p class="text-gray-400">Menggunakan AI untuk menganalisis tren terkini dan merekomendasikan ide konten yang relevan dengan audiens Anda. Mendapatkan skor optimalisasi konten sebelum <span class="italic">upload</span>.</p>
+                    </div>
+                    <!-- Card 2: Sistem Prediksi Viral -->
+                    <div class="card-bg p-8 rounded-xl hover:shadow-purple-900/50 hover:border-purple-500/50">
+                        <div class="mb-4 text-purple-400">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10" fill="currentColor" viewBox="0 0 24 24"><path fill="currentColor" d="M16 11.5L21 6.5V11h2V4h-7v2h4.5L14.5 11l-3-3l-7 7l-2-2l7-7l3 3z"/></svg>
+                        </div>
+                        <h3 class="text-2xl font-semibold mb-2 text-white">Sistem Prediksi Viral</h3>
+                        <p class="text-gray-400">Menganalisis data dari jutaan video untuk memprediksi potensi viral konten berdasarkan unsur visual dan audio. Jangan lagi menebak-nebak apa yang akan <span class="italic">trending</span>.</p>
+                    </div>
+                    <!-- Card 3: Integrasi dengan Pemasaran -->
+                    <div class="card-bg p-8 rounded-xl hover:shadow-purple-900/50 hover:border-purple-500/50">
+                        <div class="mb-4 text-purple-400">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10" fill="currentColor" viewBox="0 0 24 24"><path fill="currentColor" d="M12 12a5 5 0 100-10 5 5 0 000 10zm-7 7a7 7 0 1114 0c0-1.89-1.28-3.48-3-4.15V11a2 2 0 00-2-2h-4a2 2 0 00-2 2v3.85c-1.72.67-3 2.26-3 4.15z"/></svg>
+                        </div>
+                        <h3 class="text-2xl font-semibold mb-2 text-white">Integrasi Pemasaran Profesional</h3>
+                        <p class="text-gray-400">Terhubung langsung dengan spesialis media sosial, fotografer, dan videografer tersertifikasi untuk kolaborasi konten yang mulus dan profesional.</p>
+                    </div>
+                </div>
+            </section>
+        
+            <!-- Testimonial Section (Tetap di Hero Page) -->
+            <section id="testimonial" class="py-16">
+                <h2 class="text-3xl md:text-4xl font-extrabold text-center mb-12 text-white">Apa Kata Klien Kami?</h2>
+                <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <!-- Testimonial 1 -->
+                    <div class="card-bg p-8 flex flex-col items-center text-center rounded-xl transition-all duration-300 transform hover:scale-[1.03] hover:shadow-purple-700/50 hover:border-purple-500">
+                        <img src="https://placehold.co/100x100/8a2be2/ffffff?text=Nita" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=400&auto=format&fit=crop';" alt="Foto Nita, Content Creator" class="w-24 h-24 rounded-full object-cover border-4 border-purple-500"/>
+                        <blockquote class="text-lg md:text-xl italic text-gray-300 mt-4 leading-relaxed">
+                            <p>"FYPage membuat saya paham kapan dan bagaimana posting — <span class="font-bold">reach saya naik 3x lipat</span> dalam dua bulan pertama! Analisisnya <span class="italic">deep</span> banget."</p>
+                        </blockquote>
+                        <p class="mt-4 text-purple-400 font-semibold">— Nita, Content Creator & Founder, VisualKreasi</p>
+                    </div>
+                    <!-- Testimonial 2 -->
+                    <div class="card-bg p-8 flex flex-col items-center text-center rounded-xl transition-all duration-300 transform hover:scale-[1.03] hover:shadow-purple-700/50 hover:border-purple-500">
+                        <img src="https://placehold.co/100x100/8a2be2/ffffff?text=Rian" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=400&auto=format&fit=crop';" alt="Foto Rian, Marketing Manager" class="w-24 h-24 rounded-full object-cover border-4 border-purple-500"/>
+                        <blockquote class="text-lg md:text-xl italic text-gray-300 mt-4 leading-relaxed">
+                            <p>"Analisis kompetitornya sangat membantu tim kami dalam menyusun strategi konten yang lebih efektif dan <span class="font-bold">menentukan *niche* baru</span>."</p>
+                        </blockquote>
+                        <p class="mt-4 text-purple-400 font-semibold">— Rian, Marketing Manager, DigitalSphere</p>
+                    </div>
+                    <!-- Testimonial 3 -->
+                    <div class="card-bg p-8 flex flex-col items-center text-center rounded-xl transition-all duration-300 transform hover:scale-[1.03] hover:shadow-purple-700/50 hover:border-purple-500">
+                        <img src="https://placehold.co/100x100/8a2be2/ffffff?text=Sarah" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1573496359142-b8d87734b0a4?q=80&w=400&auto=format&fit=crop';" alt="Foto Sarah, Social Media Strategist" class="w-24 h-24 rounded-full object-cover border-4 border-purple-500"/>
+                        <blockquote class="text-lg md:text-xl italic text-gray-300 mt-4 leading-relaxed">
+                            <p>"Ide konten yang dihasilkan AI-nya selalu segar dan relevan. Menghemat waktu <span class="italic">brainstorming</span> kami <span class="font-bold">lebih dari 50%</span> per minggu."</p>
+                        </blockquote>
+                        <p class="mt-4 text-purple-400 font-semibold">— Sarah, Social Media Strategist, Inovasi Media</p>
+                    </div>
+                </div>
+            </section>
+        
+            <!-- Pricing Section -->
+            <section id="harga" class="py-16 text-center">
+                <h2 class="text-3xl md:text-4xl font-extrabold mb-12 text-white">Pilihan Paket Harga</h2>
+                
+                <!-- NEW PRICING TOGGLE STRUCTURE -->
+                <div class="pricing-toggle-container inline-flex items-center gap-2 mb-8" id="pricing-toggle-wrapper">
+                    <input type="checkbox" id="billingToggle" class="hidden">
+                    <div class="pricing-toggle-indicator" id="pricing-indicator"></div>
+                    
+                    <!-- Monthly Option -->
+                    <span id="monthly-toggle-text" data-mode="monthly" class="pricing-option px-6 py-2 font-bold text-sm md:text-base text-white">
+                        Bulanan
+                    </span>
+                    
+                    <!-- Yearly Option -->
+                    <span id="yearly-toggle-text" data-mode="yearly" class="pricing-option px-6 py-2 font-bold text-sm md:text-base text-gray-400 flex items-center gap-2">
+                        Tahunan
+                        <span class="text-xs ml-1 px-2 py-0.5 bg-yellow-500 text-gray-900 rounded-full font-extrabold shadow-md">Hemat 2 Bulan!</span>
+                    </span>
+                </div>
+                <!-- END NEW PRICING TOGGLE STRUCTURE -->
+                
+                <div class="grid md:grid-cols-2 lg:grid-cols-4 gap-8 max-w-7xl mx-auto">
+                    <!-- Basic Plan -->
+                    <div class="glow-border transition-transform hover:scale-[1.03] rounded-xl">
+                        <div class="glow-inner p-8">
+                            <h3 class="text-2xl font-bold text-white mb-4">Basic</h3>
+                            <p class="text-5xl font-extrabold text-purple-400 mb-2" data-month="Gratis" data-year="Gratis">Gratis</p>
+                            <p class="text-gray-400 mb-6 min-h-[2rem]">Untuk pemula yang ingin mencoba</p>
+                            <ul class="text-left text-gray-400 mb-8 space-y-3 text-sm">
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Analisis Konten AI Dasar</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Akses Terbatas ke Laporan Tren</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Rekomendasi Konten Mingguan</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> 1 Pengguna</li>
+                            </ul>
+                            <button id="basic-plan-cta" onclick="openModal('register')" class="bg-gray-700/50 text-white border border-gray-600 w-full block text-center py-3 rounded-full font-semibold hover:bg-gray-700 transition-colors" aria-label="Mulai Sekarang Basic">Mulai Sekarang</button>
+                        </div>
+                    </div>
+                    <!-- Pro Plan -->
+                    <div class="glow-border transition-transform hover:scale-[1.03] rounded-xl">
+                        <div class="glow-inner relative p-8">
+                            <div class="absolute top-[-1rem] right-4 bg-purple-600 reinstall-app-tip text-white text-xs font-bold px-3 py-1 rounded-full animate-pulse shadow-xl">Paling Populer</div>
+                            <h3 class="text-2xl font-bold text-white mb-4">Pro</h3>
+                            <p id="pro-price-display" class="text-5xl font-extrabold text-purple-400 mb-2 flex flex-col items-center">
+                                <span data-month="Rp350.000" data-year="Rp3.500.000">Rp350.000</span>
+                                <span class="text-lg text-gray-400 font-semibold">/bulan</span>
+                            </p>
+                            <p class="text-gray-400 mb-6 min-h-[2rem]" data-yearly-savings="Hemat Rp700.000">Untuk creator yang serius</p>
+                            <ul class="text-left text-gray-400 mb-8 space-y-3 text-sm">
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Semua fitur Basic</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> <span class="font-bold">Analisis Kompetitor Mendalam</span></li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Akses Penuh ke Data Tren Real-Time</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Prediksi Viral Harian</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check reinstall-app-tip text-green-400"></i> Laporan Performa Harian</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Hingga 5 Pengguna</li>
+                            </ul>
+                            <button id="pro-plan-cta" onclick="openModal('register')" class="cta-button w-full block text-center py-3 rounded-full font-bold" aria-label="Mulai Sekarang Pro">Mulai Sekarang</button>
+                        </div>
+                    </div>
+                    <!-- Ultimate Plan -->
+                    <div class="glow-border transition-transform hover:scale-[1.03] rounded-xl">
+                        <div class="glow-inner p-8">
+                            <h3 class="text-2xl font-bold text-white mb-4">Ultimate</h3>
+                            <p id="ultimate-price-display" class="text-5xl font-extrabold text-purple-400 mb-2 flex flex-col items-center">
+                                <span data-month="Rp750.000" data-year="Rp7.500.000">Rp750.000</span>
+                                <span class="text-lg text-gray-400 font-semibold">/bulan</span>
+                            </p>
+                            <p class="text-gray-400 mb-6 min-h-[2rem]" data-yearly-savings="Hemat Rp1.500.000">Untuk agensi dan tim profesional</p>
+                            <ul class="text-left text-gray-400 mb-8 space-y-3 text-sm">
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Semua fitur Pro</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Dukungan Prioritas 24/7</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Dashboard Kustom & Analitik</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Manajemen Tim (Hingga 20 Pengguna)</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> <span class="font-bold">Integrasi API Khusus</span></li>
+                            </ul>
+                            <button id="ultimate-plan-cta" onclick="openModal('register')" class="cta-button w-full block text-center py-3 rounded-full font-bold" aria-label="Mulai Sekarang Ultimate">Mulai Sekarang</button>
+                        </div>
+                    </div>
+                    <!-- Enterprise Plan -->
+                    <div class="glow-border transition-transform hover:scale-[1.03] rounded-xl">
+                        <div class="glow-inner p-8">
+                            <h3 class="text-2xl font-bold text-white mb-4">Enterprise</h3>
+                            <p class="text-5xl font-extrabold text-purple-400 mb-2">Hubungi Kami</p>
+                            <p class="text-gray-400 mb-6 min-h-[2rem]">Untuk solusi bisnis kustom</p>
+                            <ul class="text-left text-gray-400 mb-8 space-y-3 text-sm">
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Semua fitur Ultimate</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Solusi AI Kustom & Integrasi</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Akun Manajer Dedicated</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Dukungan SLA Khusus</li>
+                                <li class="flex items-center gap-2"><i class="fas fa-check text-green-400"></i> Jumlah Pengguna Tidak Terbatas</li>
+                            </ul>
+                            <button id="enterprise-plan-cta" onclick="openModal('register')" class="bg-gray-700/50 text-purple-400 border border-purple-400 w-full block text-center py-3 rounded-full font-bold hover:bg-purple-900/50 transition-colors" aria-label="Hubungi Sales">Hubungi Sales</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- About/Footer Section -->
+            <footer id="tentang" class="py-12 mt-12 border-t border-gray-800 text-gray-500">
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-8">
+                    <div class="col-span-2 max-w-md">
+                        <h3 class="text-xl font-bold text-white mb-4"><span class="text-purple-400">FYPage</span>.ai</h3>
+                        <p class="text-sm">FYPage dibuat untuk menerjemahkan sinyal dari tren platform menjadi saran yang jelas dan dapat ditindaklanjuti — sehingga para kreator bisa lebih fokus berkarya dan tidak lagi menerka-nerka. Dirancang untuk kecepatan, kejelasan, dan harga yang terjangkau.</p>
+                    </div>
+                    <div>
+                        <h4 class="text-lg font-semibold text-white mb-4">Produk</h4>
+                        <ul class="space-y-2 text-sm">
+                            <li><a href="#solusi" class="hover:text-white transition-colors">Analisis AI</a></li>
+                            <li><a href="#solusi" class="hover:text-white transition-colors">Prediksi Viral</a></li>
+                            <li><a href="#harga" class="hover:text-white transition-colors">Harga</a></li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h4 class="text-lg font-semibold text-white mb-4">Perusahaan</h4>
+                        <ul class="space-y-2 text-sm">
+                            <li><a href="#" class="hover:text-white transition-colors">Tentang Kami</a></li>
+                            <li><a href="#" class="hover:text-white transition-colors">Karir (Kami merekrut!)</a></li>
+                            <li><a href="#" class="hover:text-white transition-colors">Hubungi Kami</a></li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h4 class="text-lg font-semibold text-white mb-4">Ikuti Kami</h4>
+                        <div class="flex space-x-4 text-xl">
+                            <a href="#" class="hover:text-purple-400 transition-colors"><i class="fab fa-instagram"></i></a>
+                            <a href="#" class="hover:text-purple-400 transition-colors"><i class="fab fa-twitter"></i></a>
+                            <a href="#" class="hover:text-purple-400 transition-colors"><i class="fab fa-tiktok"></i></a>
+                        </div>
+                    </div>
+                </div>
+                <div class="text-center mt-12 pt-6 border-t border-gray-900">
+                    <div class="flex flex-col md:flex-row justify-center items-center gap-4 text-sm">
+                        <p>&copy; 2025 FYPage.ai. Semua hak dilindungi.</p>
+                        <span class="hidden md:inline-block">|</span>
+                        <a href="#" class="hover:text-white transition-colors">Kebijakan Privasi</a>
+                        <span class="hidden md:inline-block">|</span>
+                        <a href="#" class="hover:text-white transition-colors">Ketentuan Layanan</a>
+                    </div>
+                </div>
+            </footer>
+        </div>
+    </main>
+
+    <!-- Modal for Login/Register (3 Buttons - Better UX) -->
+    <div class="modal-backdrop" id="modal">
+        <div class="modal card-bg p-8 flex flex-col items-center" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <button class="close-btn text-2xl absolute top-4 right-4 text-gray-400 hover:text-white" id="close-modal" aria-label="Tutup">
+                <i class="fas fa-times"></i>
+            </button>
+
+            <div class="w-20 h-20 mb-4 bg-purple-700 rounded-full flex items-center justify-center border-2 border-purple-400">
+                <i class="fas fa-rocket text-white text-3xl"></i>
+            </div>
+            
+            <h3 id="modal-title" class="text-3xl font-extrabold text-white mb-1">Akses <span class="text-purple-400">FYPage</span></h3>
+            <div id="modal-subtitle" class="text-sm text-gray-400 mb-6">Pilih mode akses untuk masuk ke aplikasi.</div>
+            
+            <div id="modal-content" class="w-full space-y-4">
+                <button id="login-demo-btn" onclick="window.authenticateUser()" class="cta-button w-full text-white font-bold py-3 px-6 rounded-full transition-colors hover:scale-[1.02]" aria-label="Akses Akun Demo">
+                    <i class="fas fa-robot mr-2"></i> Akses Akun Demo (Full Feature)
+                </button>
+                <button id="register-email-btn" class="bg-gray-700/50 hover:bg-gray-600 border border-gray-600 text-white font-bold py-3 px-6 rounded-full transition-colors hover:scale-[1.02]" aria-label="Daftar dengan Email">
+                    <i class="fas fa-envelope mr-2"></i> Daftar / Login dengan Email (Simulasi)
+                </button>
+                <button id="waitlist-btn" onclick="closeModal(); document.getElementById('harga').scrollIntoView({ behavior: 'smooth' }); showCustomMessage('Silakan lihat info paket harga di bawah.', 'info');" class="text-purple-400 hover:text-white border border-purple-900/50 hover:border-purple-400 font-semibold py-3 px-6 rounded-full transition-colors hover:scale-[1.02]">
+                    <i class="fas fa-list-alt mr-2"></i> Cek Paket Harga
+                </button>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // API key for Gemini. Must be empty for the platform to inject it securely.
+    const apiKey = ""; 
+    let chatHistory = [];
+    const chatBox = document.getElementById('chat-box');
+    const chatInput = document.getElementById('chat-input');
+    const chatSendBtn = document.getElementById('chat-send-btn');
+    const appView = document.getElementById('app-view');
+    const heroView = document.getElementById('hero-view');
+    const authButton = document.getElementById('auth-button');
+    const userInfo = document.getElementById('user-info');
+    
+    // --- UTILITY FUNCTIONS ---
+    function showCustomMessage(message, type = 'info') {
+        const messageBox = document.createElement('div');
+        let bgColor = type === 'error' ? 'red-500' : 'purple-500';
+        messageBox.innerHTML = message;
+        messageBox.style.cssText = `position:fixed; bottom:20px; right:20px; padding:15px 25px; background:linear-gradient(90deg, #8a2be2, #4b14a2); background-color: ${bgColor}; color:white; border-radius:12px; box-shadow:0 6px 20px rgba(0,0,0,0.4); z-index:100; opacity:0; transition:opacity 0.5s, transform 0.5s; transform:translateY(20px); font-weight:600;`;
+        document.body.appendChild(messageBox);
+
+        setTimeout(() => {
+            messageBox.style.opacity = '1';
+            messageBox.style.transform = 'translateY(0)';
+        }, 50);
+
+        setTimeout(() => {
+            messageBox.style.opacity = '0';
+            messageBox.style.transform = 'translateY(20px)';
+            setTimeout(() => messageBox.remove(), 500);
+        }, 4000);
+    }
+
+    // Fungsi untuk merender pesan di chat box
+    function appendMessage(sender, text) {
+        const messageElement = document.createElement('div');
+        messageElement.classList.add('message-bubble', sender === 'user' ? 'user-message' : 'ai-message');
+        
+        // Format respons AI (jika ada)
+        let formattedText = text;
+        if (sender === 'ai') {
+             // Mengganti heading markdown (##) menjadi teks tebal
+            formattedText = formattedText.replace(/^##\s*(.*)$/gm, '<p class="text-purple-300 font-bold mt-2 mb-1">$1</p>');
+            // Mengganti bold (**) menjadi tag strong
+            formattedText = formattedText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            // Mengganti newline menjadi <br>
+            formattedText = formattedText.replace(/\n/g, '<br>');
+        }
+        
+        messageElement.innerHTML = formattedText;
+        chatBox.appendChild(messageElement);
+        chatBox.scrollTop = chatBox.scrollHeight; // Auto-scroll ke bawah
+    }
+
+    // --- VIEW CONTROLLER ---
+    window.renderAppView = (loggedIn) => {
+        if (loggedIn) {
+            closeModal();
+            heroView.classList.add('hidden');
+            appView.classList.remove('hidden');
+            authButton.textContent = 'Logout';
+            authButton.onclick = () => { if (window.firebaseAuth) window.firebaseAuth.signOut(); };
+            
+            const userId = window.currentUserId.substring(0, 8); // Ambil 8 karakter pertama
+            userInfo.textContent = `User ID: ${userId}...`;
+            userInfo.classList.remove('hidden');
+            document.getElementById('chat-user-id').textContent = userId;
+
+            // Sembunyikan Nav links dan Mobile CTA (karena sudah di app)
+            document.getElementById('hero-nav-links')?.classList.add('hidden');
+            document.getElementById('mobile-cta-login')?.classList.add('hidden');
+            
+            showCustomMessage(`Halo, ${userId}! Selamat datang di Chat FYPage AI.`, 'info');
+
+        } else {
+            heroView.classList.remove('hidden');
+            appView.classList.add('hidden');
+            authButton.textContent = 'Login / Demo';
+            authButton.onclick = () => openModal('login');
+            userInfo.classList.add('hidden');
+
+            // Tampilkan Nav links dan Mobile CTA
+            document.getElementById('hero-nav-links')?.classList.remove('hidden');
+            document.getElementById('mobile-cta-login')?.classList.remove('hidden');
+            
+            // Redirect ke atas jika di chat view
+            if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    };
+    
+    // --- MODAL & AUTH LOGIC ---
+    const modal = document.getElementById('modal');
+    function openModal(mode = 'login') {
+        // Kontrol tampilan modal: modal 3 tombol
+        
+        // Simulasikan pendaftaran/login email
+        document.getElementById('register-email-btn').onclick = () => {
+            closeModal();
+            showCustomMessage("Maaf, fitur pendaftaran/login email saat ini belum diaktifkan. Silakan coba mode Demo.", 'error');
+        };
+
+        modal.classList.add('active');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeModal() {
+        modal.classList.remove('active');
+        document.body.style.overflow = 'auto';
+    }
+    
+    // Bindings untuk membuka modal
+    authButton.addEventListener('click', () => { 
+        if (authButton.textContent.includes('Login')) openModal('login');
+    });
+    document.getElementById('hero-cta-login-btn').addEventListener('click', () => openModal('login'));
+    document.getElementById('mobile-cta-login').addEventListener('click', () => {
+        closeMobileMenu();
+        openModal('login');
+    });
+
+    document.getElementById('close-modal').addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+    
+
+    // --- GEMINI CHAT LOGIC ---
+
+    // Fungsi pengiriman pesan utama
+    const sendMessage = async () => {
+        const userQuery = chatInput.value.trim();
+        if (!userQuery) return;
+
+        // 1. Tambahkan pesan user ke UI
+        appendMessage('user', userQuery);
+        chatInput.value = '';
+        chatSendBtn.disabled = true;
+        chatInput.placeholder = 'AI sedang mengetik...';
+        
+        // 2. Tambahkan pesan AI loading
+        const loadingMessageId = `loading-${Date.now()}`;
+        appendMessage('ai', `<span id="${loadingMessageId}"><i class="fas fa-spinner fa-spin mr-2"></i> Menganalisis...</span>`);
+
+        // 3. Persiapan API Call
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+        
+        // Tambahkan query saat ini ke history
+        chatHistory.push({ role: "user", parts: [{ text: userQuery }] });
+
+        const systemPrompt = `Kamu adalah seorang AI spesialis konten dan strategis media sosial. Tugasmu adalah memberikan saran yang jelas, berdasarkan data, dan dapat ditindaklanjuti (actionable) terkait topik yang diberikan. Berikan jawaban dalam Bahasa Indonesia. Gunakan format Markdown untuk heading (##) dan bold (**) untuk menekankan poin-poin penting.`;
+        
+        const payload = {
+            contents: chatHistory, // Kirim seluruh riwayat chat
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            generationConfig: {
+                maxOutputTokens: 1000
+            }
+        };
+
+        let success = false;
+        let retries = 0;
+        const maxRetries = 3;
+        const baseDelay = 1000;
+        let aiResponseText = "Maaf, terjadi kesalahan server atau koneksi terputus. Hal ini sering terjadi jika API Key dari platform gagal disuntikkan atau terdapat isu jaringan. Mohon coba muat ulang (refresh) halaman.";
+
+        while (!success && retries < maxRetries) {
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const result = await response.json();
+                aiResponseText = result.candidates?.[0]?.content?.parts?.[0]?.text || aiResponseText;
+                
+                success = true;
+            } catch (error) {
+                console.error("Gemini API Error (Retry in progress):", error);
+                retries++;
+                if (retries < maxRetries) {
+                    await new Promise(res => setTimeout(res, baseDelay * (2 ** retries)));
+                }
+            }
+        }
+        
+        // 4. Update UI setelah respon
+        const loadingElement = document.getElementById(loadingMessageId);
+        if (loadingElement && loadingElement.parentElement) {
+            loadingElement.parentElement.remove(); // Hapus loading message
+        }
+
+        appendMessage('ai', aiResponseText);
+        chatHistory.push({ role: "model", parts: [{ text: aiResponseText }] });
+
+        chatSendBtn.disabled = false;
+        chatInput.placeholder = 'Tanyakan tren hari ini atau ide konten...';
+    };
+
+    // Listener untuk tombol kirim
+    chatSendBtn.addEventListener('click', sendMessage);
+
+    // Listener untuk tombol enter pada input chat
+    chatInput.addEventListener('keypress', function(e) {
+        if (e.key === 'Enter' && !chatSendBtn.disabled) {
+            sendMessage();
+            e.preventDefault(); // Mencegah newline di input
+        }
+    });
+
+    // --- INIT ---
+    // Inisialisasi posisi toggle harga (tetap dipanggil untuk hero view)
+    function initPricingToggle() {
+        document.querySelectorAll('[data-yearly-savings]').forEach(el => {
+            el.originalText = el.textContent.trim();
+            if (el.originalText === 'Untuk creator yang serius' || el.originalText === 'Untuk agensi dan tim profesional') {
+                el.classList.add('text-gray-400');
+            }
+        });
+        
+        const billingToggle = document.getElementById('billingToggle');
+        if (billingToggle) {
+             billingToggle.checked = false; 
+             updatePricing(false);
+        }
+       
+    }
+
+    // Fungsi updatePricing tetap ada
+    window.updatePricing = (yearly) => {
+        const monthlyText = document.getElementById('monthly-toggle-text');
+        const yearlyText = document.getElementById('yearly-toggle-text');
+        const pricingIndicator = document.getElementById('pricing-indicator');
+        const plans = document.querySelectorAll('[data-month]');
+        const planDescriptions = document.querySelectorAll('[data-yearly-savings]');
+
+        const positionIndicator = (activeElement) => {
+            if (!activeElement || !pricingIndicator) return;
+            const rect = activeElement.getBoundingClientRect();
+            pricingIndicator.style.width = `${activeElement.offsetWidth}px`;
+            pricingIndicator.style.height = `${activeElement.offsetHeight}px`;
+            pricingIndicator.style.left = `${activeElement.offsetLeft}px`;
+        };
+        
+        // Update toggle UI text color
+        if (yearly) {
+            monthlyText.classList.remove('text-white');
+            monthlyText.classList.add('text-gray-400');
+            yearlyText.classList.add('text-white');
+            yearlyText.classList.remove('text-gray-400');
+            positionIndicator(yearlyText);
+        } else {
+            monthlyText.classList.add('text-white');
+            monthlyText.classList.remove('text-gray-400');
+            yearlyText.classList.remove('text-white');
+            yearlyText.classList.add('text-gray-400');
+            positionIndicator(monthlyText);
+        }
+
+        plans.forEach(el => {
+            const priceSpan = el;
+            const unitSpan = priceSpan.nextElementSibling;
+            
+            const m = priceSpan.getAttribute('data-month');
+            const y = priceSpan.getAttribute('data-year');
+            
+            priceSpan.textContent = yearly ? y : m;
+            if (unitSpan) unitSpan.textContent = yearly ? '/tahun' : '/bulan';
+        });
+
+        planDescriptions.forEach(el => {
+            const savings = el.getAttribute('data-yearly-savings');
+            if (yearly) {
+                el.classList.remove('text-gray-400');
+                el.classList.add('text-green-400');
+                el.textContent = `(${savings} per tahun!)`;
+            } else {
+                el.classList.add('text-gray-400');
+                el.classList.remove('text-green-400');
+                el.textContent = el.originalText;
+            }
+        });
+    }
+
+    const billingToggle = document.getElementById('billingToggle');
+    if (billingToggle) {
+        document.getElementById('monthly-toggle-text').addEventListener('click', () => {
+            billingToggle.checked = false;
+            billingToggle.dispatchEvent(new Event('change'));
+        });
+        document.getElementById('yearly-toggle-text').addEventListener('click', () => {
+            billingToggle.checked = true;
+            billingToggle.dispatchEvent(new Event('change'));
+        });
+        billingToggle.addEventListener('change', function() {
+            window.updatePricing(this.checked);
+        });
+        window.addEventListener('resize', () => {
+            window.updatePricing(billingToggle.checked);
+        });
+    }
+
+    // --- MOBILE MENU LOGIC ---
+    const menuToggle = document.getElementById('menu-toggle');
+    const mobileMenu = document.getElementById('mobile-menu');
+    const closeMenu = document.getElementById('close-menu');
+    
+    function openMobileMenu() {
+        mobileMenu.classList.add('active');
+        document.body.style.overflow = 'hidden';
+    }
+    function closeMobileMenu() {
+        mobileMenu.classList.remove('active');
+        document.body.style.overflow = 'auto';
+    }
+
+    menuToggle.addEventListener('click', openMobileMenu);
+    closeMenu.addEventListener('click', closeMobileMenu);
+    document.querySelectorAll('#mobile-menu a').forEach(link => {
+        link.addEventListener('click', closeMobileMenu);
+    });
+
+</script>
+</body>
+</html>
